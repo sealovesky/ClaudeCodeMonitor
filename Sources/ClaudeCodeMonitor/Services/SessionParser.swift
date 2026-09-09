@@ -63,6 +63,8 @@ enum SessionParser {
                     guard let requestId = json["requestId"] as? String else { return }
 
                     let model = message["model"] as? String ?? "unknown"
+                    // Claude Code 本地伪造的 assistant 条目（API 错误、用户打断），没有真实 API 调用
+                    if model == "<synthetic>" { return }
                     let stopReason = message["stop_reason"] as? String
                     let usage = message["usage"] as? [String: Any]
 
