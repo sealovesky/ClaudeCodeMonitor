@@ -4,15 +4,6 @@ import Charts
 struct ModelsView: View {
     @Environment(MonitorStore.self) private var store
 
-    private var modelColors: [String: Color] {
-        [
-            "Opus": .purple,
-            "Sonnet": .blue,
-            "Haiku": .cyan,
-            "GLM": .green
-        ]
-    }
-
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             // Donut Chart
@@ -27,24 +18,30 @@ struct ModelsView: View {
                         innerRadius: .ratio(0.5),
                         angularInset: 1.5
                     )
-                    .foregroundStyle(modelColors[model.name] ?? .gray)
+                    .foregroundStyle(ModelDisplay.color(for: model.name))
                     .cornerRadius(4)
                 }
                 .frame(height: 150)
                 .drawingGroup()
 
                 // Legend
-                HStack(spacing: 12) {
+                LazyVGrid(
+                    columns: [GridItem(.adaptive(minimum: 105), spacing: 8, alignment: .leading)],
+                    alignment: .leading,
+                    spacing: 6
+                ) {
                     ForEach(store.cachedModelBreakdown, id: \.name) { model in
                         HStack(spacing: 4) {
                             Circle()
-                                .fill(modelColors[model.name] ?? .gray)
+                                .fill(ModelDisplay.color(for: model.name))
                                 .frame(width: 8, height: 8)
                             Text(model.name)
                                 .font(.system(size: 10))
+                                .lineLimit(1)
                             Text(TokenFormatter.format(model.tokens))
                                 .font(.system(size: 10, weight: .medium))
                                 .foregroundStyle(.secondary)
+                                .lineLimit(1)
                         }
                     }
                 }
@@ -62,11 +59,12 @@ struct ModelsView: View {
                         VStack(alignment: .leading, spacing: 4) {
                             HStack {
                                 Circle()
-                                    .fill(modelColors[item.name] ?? .gray)
+                                    .fill(ModelDisplay.color(for: item.name))
                                     .frame(width: 6, height: 6)
                                 Text(item.name)
                                     .font(.system(size: 11, weight: .medium))
-                                Spacer()
+                                    .lineLimit(1)
+                                Spacer(minLength: 8)
                                 Text(TokenFormatter.format(item.usage.totalTokens))
                                     .font(.system(size: 11, weight: .semibold, design: .rounded))
                             }
@@ -94,7 +92,7 @@ struct ModelsView: View {
         guard let usage = store.statsCache?.modelUsage else { return [] }
         var merged: [String: ModelUsage] = [:]
         for (key, value) in usage {
-            let name = simplifyName(key)
+            let name = ModelDisplay.simplify(key)
             if let existing = merged[name] {
                 merged[name] = ModelUsage(
                     inputTokens: existing.inputTokens + value.inputTokens,
@@ -112,14 +110,6 @@ struct ModelsView: View {
         }
         return merged.map { (name: $0.key, usage: $0.value) }
             .sorted { $0.usage.totalTokens > $1.usage.totalTokens }
-    }
-
-    private func simplifyName(_ name: String) -> String {
-        if name.contains("opus") { return "Opus" }
-        if name.contains("sonnet") { return "Sonnet" }
-        if name.contains("haiku") { return "Haiku" }
-        if name.contains("glm") { return "GLM" }
-        return name
     }
 
     private func tokenLabel(_ label: String, _ value: Int) -> some View {

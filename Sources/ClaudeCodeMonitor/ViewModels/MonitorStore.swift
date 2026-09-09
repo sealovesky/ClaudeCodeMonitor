@@ -219,7 +219,7 @@ final class MonitorStore {
         if let usage = statsCache?.modelUsage {
             var merged: [String: Int] = [:]
             for (key, value) in usage {
-                let name = simplifyModelName(key)
+                let name = ModelDisplay.simplify(key)
                 merged[name, default: 0] += value.totalTokens
             }
             cachedModelBreakdown = merged
@@ -228,16 +228,6 @@ final class MonitorStore {
         } else {
             cachedModelBreakdown = []
         }
-    }
-
-    // MARK: - Helpers
-
-    private func simplifyModelName(_ name: String) -> String {
-        if name.contains("opus") { return "Opus" }
-        if name.contains("sonnet") { return "Sonnet" }
-        if name.contains("haiku") { return "Haiku" }
-        if name.contains("glm") { return "GLM" }
-        return name
     }
 
     // MARK: - Widget loopback publish
