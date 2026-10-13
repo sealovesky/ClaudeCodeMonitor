@@ -5,15 +5,12 @@ struct ClaudeCodeMonitorApp: App {
     @State private var store = MonitorStore()
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
 
-    /// 用户偏好：是否在菜单栏显示图标。关掉后只剩 widget。
-    @AppStorage("showInMenuBar") private var showInMenuBar: Bool = true
-
     init() {
         NSApplication.shared.setActivationPolicy(.accessory)
     }
 
     var body: some Scene {
-        MenuBarExtra(isInserted: menuBarBinding) {
+        MenuBarExtra {
             MenuBarView()
                 .environment(store)
         } label: {
@@ -29,13 +26,5 @@ struct ClaudeCodeMonitorApp: App {
                 .environment(store)
         }
         .windowResizability(.contentSize)
-    }
-
-    /// MenuBarExtra 的 isInserted 需要 Binding，把 setting 和 store 的临时强显合并
-    private var menuBarBinding: Binding<Bool> {
-        Binding(
-            get: { showInMenuBar || store.temporaryMenuBarShow },
-            set: { showInMenuBar = $0 }
-        )
     }
 }

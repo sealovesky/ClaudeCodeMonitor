@@ -38,12 +38,10 @@ pkill -x "$APP_NAME" 2>/dev/null || true
 rm -rf "/Applications/$APP_NAME.app"
 cp -R "$APP_BUNDLE" "/Applications/$APP_NAME.app"
 
-# pluginkit 会锁定 first-seen appex 路径，必须注销 DerivedData 路径、
-# 强制注册 /Applications 版本，并重启 chronod 让 widget 加载新 appex
+# 只让 LaunchServices 认 /Applications 这一份，避免 Spotlight 启动到 DerivedData 里的副本
 LSR="/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister"
 "$LSR" -u "$BUILT_APP" 2>/dev/null || true
 "$LSR" -f "/Applications/$APP_NAME.app"
-killall chronod 2>/dev/null || true
 
 open "/Applications/$APP_NAME.app"
 

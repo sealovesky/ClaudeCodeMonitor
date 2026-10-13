@@ -1,7 +1,5 @@
 import Foundation
 import SwiftUI
-import WidgetKit
-import Combine
 
 @Observable
 @MainActor
@@ -17,16 +15,12 @@ final class MonitorStore {
     var usageRateLimited: Bool = false
     var statsLoading: Bool = false
 
-    // MARK: - Widget loopback
-    private let httpServer = SnapshotHTTPServer()
-    private var refreshTimer: Timer?
-    /// 后台刷新频率 30 分钟 — 同时刷 OAuth 配额 + SessionParser 活动统计
-    /// 隐藏 menubar icon 后这是 widget 数据更新的唯一来源（没有菜单栏 onAppear 兜底）
-    private let refreshInterval: TimeInterval = 30 * 60
-    /// 节流：300 秒内 loadUsage 只真实调一次 API
-    /// 防止频繁开关菜单栏打爆 OAuth rate limit（429）；配额百分比变化慢，5 分钟粒度足够
-    private let usageMinInterval: TimeInterval = 300
+    // MARK: - Usage throttle
+    /// 打开菜单栏触发的自动取数在此间隔内只调一次 API；手动刷新按钮不受此限制
+    private let usageMinInterval: TimeInterval = 30 * 60
     private var lastUsageFetchAt: Date?
+    /// 最近一次成功拿到配额的时间，UI 用来提示数据新旧
+    var usageUpdatedAt: Date?
     /// 429 退避：此时刻之前不再发起请求（取 Retry-After 与 15 分钟的较大者）
     private var usageBackoffUntil: Date?
 
@@ -42,13 +36,6 @@ final class MonitorStore {
     var greenThreshold: Int = Constants.greenThreshold
     var yellowThreshold: Int = Constants.yellowThreshold
 
-    /// 菜单栏图标临时强显（reopen 后 60 秒，让用户能再次看到 icon 进 Settings）
-    var temporaryMenuBarShow: Bool = false
-
-    private var cancellables = Set<AnyCancellable>()
-
-    // MARK: - Private
-
     // MARK: - Computed (cheap)
 
     var todayMessages: Int { latestActivity?.messageCount ?? 0 }
@@ -62,34 +49,6 @@ final class MonitorStore {
 
     var totalDays: Int { totalUniqueDayCount }
 
-    // MARK: - Init / Bootstrap
-
-    init() {
-        // App 启动即起 HTTP server + 首次加载数据 + 定时刷 OAuth 配额
-        // 不依赖菜单栏打开（widget 必须能在 App 启动后立刻拿到数据）
-        httpServer.start()
-        loadAll()
-        refreshTimer = Timer.scheduledTimer(withTimeInterval: refreshInterval, repeats: true) { [weak self] _ in
-            Task { @MainActor in self?.loadAll() }
-        }
-        // 监听双击 .app 触发的 reopen — 临时强显菜单栏 60 秒，让用户能找回 Settings
-        NotificationCenter.default.publisher(for: .ccmReopenRequested)
-            .receive(on: DispatchQueue.main)
-            .sink { [weak self] _ in
-                self?.handleReopen()
-            }
-            .store(in: &cancellables)
-    }
-
-    private func handleReopen() {
-        // reopen 只强显 icon 60 秒，不自动弹 Settings
-        // user 看到 icon 自己决定点开看 dashboard 还是齿轮进 Settings
-        temporaryMenuBarShow = true
-        DispatchQueue.main.asyncAfter(deadline: .now() + 60) { [weak self] in
-            self?.temporaryMenuBarShow = false
-        }
-    }
-
     // MARK: - Actions
 
     func loadAll() {
@@ -99,13 +58,14 @@ final class MonitorStore {
         loadUsage()
     }
 
-    func loadUsage() {
-        // 429 退避期内不发请求
+    /// force 为 true 时跳过节流（手动刷新按钮），但 429 退避期内仍然不发请求
+    func loadUsage(force: Bool = false) {
+        if usageLoading { return }
         if let until = usageBackoffUntil, Date() < until {
             return
         }
-        // 节流：usageMinInterval 内不重复调（首次调用 lastUsageFetchAt 为 nil，放行）
-        if let last = lastUsageFetchAt,
+        if !force,
+           let last = lastUsageFetchAt,
            Date().timeIntervalSince(last) < usageMinInterval {
             return
         }
@@ -117,6 +77,7 @@ final class MonitorStore {
             switch result {
             case .success(let data):
                 self.usageData = data
+                self.usageUpdatedAt = Date()
                 self.usageRateLimited = false
                 self.usageBackoffUntil = nil
             case .rateLimited(let retryAfter):
@@ -130,7 +91,6 @@ final class MonitorStore {
                 // 有旧数据则保留，无旧数据则保持 nil
             }
             self.usageLoading = false
-            self.publishToWidget()
         }
     }
 
@@ -141,7 +101,6 @@ final class MonitorStore {
             self.statsCache = cache
             self.rebuildCachedData()
             self.statsLoading = false
-            self.publishToWidget()
         }
     }
 
@@ -228,50 +187,5 @@ final class MonitorStore {
         } else {
             cachedModelBreakdown = []
         }
-    }
-
-    // MARK: - Widget loopback publish
-
-    /// 把当前状态打包成 WidgetSnapshot 推给 HTTP server，并通知 WidgetKit 刷 timeline
-    private func publishToWidget() {
-        let snapshot = buildWidgetSnapshot()
-        httpServer.update(snapshot)
-        WidgetCenter.shared.reloadAllTimelines()
-    }
-
-    private func buildWidgetSnapshot() -> WidgetSnapshot {
-        let usage = usageData.map { data in
-            UsageSnapshot(
-                fiveHourPct: data.session?.utilization ?? 0,
-                fiveHourResetsAt: data.session.flatMap { Self.parseISO($0.resetsAt) },
-                sevenDayPct: data.weekAll?.utilization ?? 0,
-                sevenDayResetsAt: data.weekAll.flatMap { Self.parseISO($0.resetsAt) },
-                sevenDayModelPct: data.weekModel?.utilization ?? 0,
-                sevenDayModelResetsAt: data.weekModel.flatMap { Self.parseISO($0.resetsAt) },
-                sevenDayModelName: data.weekModelName
-            )
-        }
-        let last7 = cachedLast7Days.map { DailyBar(date: $0.shortDate, messageCount: $0.messageCount) }
-        let activity = ActivitySnapshot(
-            todayMessages: latestActivity?.messageCount ?? 0,
-            todaySessions: latestActivity?.sessionCount ?? 0,
-            activeSessionCount: activeSessionCount,
-            last7Days: last7
-        )
-        return WidgetSnapshot(
-            generatedAt: Date(),
-            usage: usage,
-            activity: activity,
-            rateLimited: usageRateLimited
-        )
-    }
-
-    private static func parseISO(_ s: String) -> Date? {
-        let f1 = ISO8601DateFormatter()
-        f1.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        if let d = f1.date(from: s) { return d }
-        let f2 = ISO8601DateFormatter()
-        f2.formatOptions = [.withInternetDateTime]
-        return f2.date(from: s)
     }
 }

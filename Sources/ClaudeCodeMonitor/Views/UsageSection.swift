@@ -4,6 +4,7 @@ struct UsageSection: View {
     let usage: UsageData?
     let loading: Bool
     let rateLimited: Bool
+    let updatedAt: Date?
     let onRefresh: () -> Void
 
     var body: some View {
@@ -13,9 +14,13 @@ struct UsageSection: View {
                     .font(.system(size: 11, weight: .medium))
                     .foregroundStyle(.secondary)
                 if rateLimited {
-                    Text("Rate limited, retrying later")
+                    Text("Rate limited, try again later")
                         .font(.system(size: 9))
                         .foregroundStyle(.orange)
+                } else if let updatedAt {
+                    Text("Updated \(updatedAt.formatted(date: .omitted, time: .shortened))")
+                        .font(.system(size: 9))
+                        .foregroundStyle(.tertiary)
                 }
                 Spacer()
                 Button {

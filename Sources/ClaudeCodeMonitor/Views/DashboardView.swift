@@ -33,8 +33,8 @@ struct DashboardView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             // Usage Quota
-            UsageSection(usage: store.usageData, loading: store.usageLoading, rateLimited: store.usageRateLimited) {
-                store.loadUsage()
+            UsageSection(usage: store.usageData, loading: store.usageLoading, rateLimited: store.usageRateLimited, updatedAt: store.usageUpdatedAt) {
+                store.loadUsage(force: true)
             }
 
             Divider()
