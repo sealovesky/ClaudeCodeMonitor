@@ -5,7 +5,7 @@
 </p>
 
 <p align="center">
-  A native macOS menu bar app for monitoring your Claude Code usage and activity stats.
+  A native macOS menu bar + desktop widget app for monitoring your Claude Code usage and activity stats.
 </p>
 
 <p align="center">
@@ -29,9 +29,14 @@
 
 ### Introduction
 
-ClaudeCodeMonitor is a lightweight macOS menu bar application that provides real-time monitoring of your [Claude Code](https://docs.anthropic.com/en/docs/claude-code) usage. It reads local data from `~/.claude/` to display activity stats, token consumption, model distribution, project rankings, and API quota — all without any network overhead beyond the OAuth usage API.
+ClaudeCodeMonitor is a lightweight macOS menu bar application — with a matching desktop widget — that provides real-time monitoring of your [Claude Code](https://docs.anthropic.com/en/docs/claude-code) usage. It reads local data from `~/.claude/` to display activity stats, token consumption, model distribution, project rankings, and API quota — all without any network overhead beyond the OAuth usage API.
 
 ### Features
+
+#### Desktop Widget (new in v1.3.0)
+- Apple Activity Ring style dual ring: outer 5h quota (threshold-tinted blue/orange/red), inner 7d quota (fixed pink)
+- Three sizes (Small / Medium / Large) with progressively richer info
+- Data delivered to widget via local HTTP loopback (App → `127.0.0.1:53128` → Widget); no network calls from the widget extension itself
 
 #### Dashboard
 - Today's message count, session count, tool calls, and active sessions
@@ -62,6 +67,12 @@ ClaudeCodeMonitor is a lightweight macOS menu bar application that provides real
 ### Screenshots
 
 <p align="center">
+  <img src="assets/screenshots/widget.png" width="720" alt="Desktop Widget (Small / Medium / Large)" />
+  <br/>
+  <em>Desktop widget — three sizes</em>
+</p>
+
+<p align="center">
   <img src="assets/screenshots/dashboard.png" width="420" alt="Dashboard" />
 </p>
 
@@ -84,7 +95,7 @@ ClaudeCodeMonitor is a lightweight macOS menu bar application that provides real
 - [Claude Code](https://docs.anthropic.com/en/docs/claude-code) installed and used at least once
 - Xcode 16.0 or later (for building from source)
 - [XcodeGen](https://github.com/yonaskolb/XcodeGen) (`brew install xcodegen`)
-- A code signing identity configured in `project.local.yml` (an Apple Development cert from a free Personal Team works)
+- An Apple Developer account (Personal Team is fine, free) — required because the Widget Extension must be signed with a cert that has a real `TeamIdentifier`. Self-signed certs are silently rejected by `chronod`.
 
 #### From Source
 
@@ -136,7 +147,9 @@ ClaudeCodeMonitor reads data from your local `~/.claude/` directory:
 | `history.jsonl` | Prompt history with project and session info | Projects ranking |
 | `session-env/` | Active session directories | Active session count |
 
-For API quota display, the app reads your OAuth token from `~/.claude/.credentials.json` (or Keychain via the `security` CLI as fallback) and queries the Anthropic usage API only when you open the menu bar popover — at most once per 30 minutes, unless you press the refresh button. There is no background polling.
+For API quota display, the app reads your OAuth token from `~/.claude/.credentials.json` (or Keychain via the `security` CLI as fallback) and queries the Anthropic usage API only when you open the menu bar popover — at most once per 30 minutes, unless you press the refresh button. There is no background polling of the quota API; the widget shows the last fetched quota along with its fetch time.
+
+**Widget data flow:** App ↔ Widget extension talk via local HTTP loopback (`127.0.0.1:53128`), not App Group files. This avoids the TCC `SystemPolicyAppData` restriction that silently blocks widgets from reading other-process output on macOS Sonoma+. The widget extension itself makes zero external network calls — it only fetches from the in-app server.
 
 **No data is collected or sent anywhere outside Anthropic's official OAuth endpoint.** Everything else stays local.
 
@@ -155,17 +168,25 @@ ClaudeCodeMonitor/
 │   │   ├── Services/
 │   │   │   ├── SessionParser.swift            # JSONL parser for ~/.claude/projects/
 │   │   │   ├── HistoryParser.swift            # JSONL parser for history.jsonl
-│   │   │   └── UsageAPI.swift                 # Anthropic OAuth usage API
-│   │   ├── ViewModels/MonitorStore.swift      # @Observable global state, on-demand loading
+│   │   │   ├── UsageAPI.swift                 # Anthropic OAuth usage API
+│   │   │   └── SnapshotHTTPServer.swift       # 127.0.0.1:53128 server (NWListener)
+│   │   ├── ViewModels/MonitorStore.swift      # @Observable global state, 30 min local-stats timer, on-demand quota
 │   │   ├── Views/                             # Dashboard / Activity / Models / Projects / Usage / Settings
 │   │   └── Utilities/                         # Constants / TokenFormatter / LaunchAtLogin
+│   ├── ClaudeCodeMonitorWidget/     # Widget Extension target (sandboxed)
+│   │   ├── ClaudeCodeMonitorWidget.swift      # @main, three families, dual ring visual
+│   │   ├── SnapshotLoader.swift               # URLSession sync GET to 127.0.0.1:53128
+│   │   └── ClaudeCodeMonitorWidget.entitlements  # sandbox + network.client
+│   └── Shared/                      # Code visible to both targets
+│       └── WidgetSnapshot.swift               # Codable model + loopback constants
 └── assets/AppIcon.icns
 ```
 
 ### Tech Stack
 
-- **UI**: SwiftUI + MenuBarExtra (`.window` style)
+- **UI**: SwiftUI + MenuBarExtra (`.window` style) + WidgetKit
 - **Charts**: Swift Charts (BarMark, LineMark, SectorMark)
+- **App ↔ Widget IPC**: Local HTTP loopback via `Network.framework` (NWListener + URLSession)
 - **State Management**: @Observable (Observation framework)
 - **Auth**: OAuth token from `~/.claude/.credentials.json` or Keychain (via `security` CLI)
 - **Launch at Login**: SMAppService
@@ -180,6 +201,7 @@ ClaudeCodeMonitor/
 - [x] Real-time API quota display
 - [x] Launch at login
 - [x] Customizable usage thresholds
+- [x] Desktop widget (Small / Medium / Large) **— v1.3.0**
 - [ ] Notification when approaching rate limit
 - [ ] Export usage report (CSV/JSON)
 - [ ] Historical quota tracking
@@ -197,9 +219,14 @@ MIT License — see [LICENSE](LICENSE) for details.
 
 ### 简介
 
-ClaudeCodeMonitor 是一款轻量级的 macOS 菜单栏应用，用于实时监控 [Claude Code](https://docs.anthropic.com/en/docs/claude-code) 的使用情况。它读取 `~/.claude/` 目录下的本地数据，展示活动统计、Token 消耗、模型分布、项目排行和 API 配额，除 OAuth 用量接口外无网络请求。
+ClaudeCodeMonitor 是一款轻量级的 macOS 菜单栏应用，配套桌面 widget，用于实时监控 [Claude Code](https://docs.anthropic.com/en/docs/claude-code) 的使用情况。它读取 `~/.claude/` 目录下的本地数据，展示活动统计、Token 消耗、模型分布、项目排行和 API 配额，除 OAuth 用量接口外无网络请求。
 
 ### 功能特性
+
+#### 桌面 Widget（v1.3.0 新增）
+- Apple Activity Ring 风格双环：外环 5h 配额（按阈值变蓝/橙/红），内环 7d 配额（固定粉色）
+- 三种尺寸（Small / Medium / Large），信息密度递增
+- App ↔ Widget 通过本地 HTTP loopback（`127.0.0.1:53128`）传数据，widget 自身不发任何外网请求
 
 #### 仪表板
 - 今日消息数、会话数、工具调用次数、活跃会话数
@@ -230,6 +257,12 @@ ClaudeCodeMonitor 是一款轻量级的 macOS 菜单栏应用，用于实时监�
 ### 截图
 
 <p align="center">
+  <img src="assets/screenshots/widget.png" width="720" alt="桌面 Widget（Small / Medium / Large）" />
+  <br/>
+  <em>桌面 widget 三种尺寸</em>
+</p>
+
+<p align="center">
   <img src="assets/screenshots/dashboard.png" width="420" alt="仪表板" />
 </p>
 
@@ -248,7 +281,7 @@ ClaudeCodeMonitor 是一款轻量级的 macOS 菜单栏应用，用于实时监�
 - 已安装并使用过 [Claude Code](https://docs.anthropic.com/en/docs/claude-code)
 - Xcode 16.0 或更高版本（从源码构建）
 - [XcodeGen](https://github.com/yonaskolb/XcodeGen)（`brew install xcodegen`）
-- 在 `project.local.yml` 中配置代码签名身份（免费个人 Team 的 Apple Development 证书即可）
+- Apple Developer 账号（个人 Team 免费即可）—— Widget Extension 必须用带 `TeamIdentifier` 的证书签名，自签证书 `chronod` 会静默拒绝加载
 
 #### 从源码构建
 
@@ -300,7 +333,9 @@ ClaudeCodeMonitor 读取本地 `~/.claude/` 目录下的数据：
 | `history.jsonl` | 提示词历史（项目、会话信息） | 项目排行 |
 | `session-env/` | 活跃会话目录 | 活跃会话计数 |
 
-API 配额显示通过读取 `~/.claude/.credentials.json`（或 Keychain via `security` CLI 兜底）的 OAuth Token，仅在打开菜单栏面板时查询 Anthropic 用量 API —— 30 分钟内最多一次，手动点刷新按钮除外。没有后台轮询。
+API 配额显示通过读取 `~/.claude/.credentials.json`（或 Keychain via `security` CLI 兜底）的 OAuth Token，仅在打开菜单栏面板时查询 Anthropic 用量 API —— 30 分钟内最多一次，手动点刷新按钮除外。配额没有后台轮询，widget 显示最近一次取到的配额及其取数时间。
+
+**Widget 数据流**：App ↔ Widget Extension 间通过本地 HTTP loopback（`127.0.0.1:53128`）传数据，不走 App Group 文件。规避 macOS Sonoma+ TCC `SystemPolicyAppData` 静默禁止 widget 读取其他进程产物的限制。Widget Extension 自身不发任何外网请求，只从 App 内嵌 server 拿数据。
 
 **不向 Anthropic 官方 OAuth 接口以外的任何地方发送数据。** 其他一切都在本地完成。
 
@@ -319,17 +354,25 @@ ClaudeCodeMonitor/
 │   │   ├── Services/
 │   │   │   ├── SessionParser.swift            # ~/.claude/projects/ JSONL 解析器
 │   │   │   ├── HistoryParser.swift            # history.jsonl 解析器
-│   │   │   └── UsageAPI.swift                 # Anthropic OAuth 用量 API
-│   │   ├── ViewModels/MonitorStore.swift      # @Observable 全局状态，按需加载
+│   │   │   ├── UsageAPI.swift                 # Anthropic OAuth 用量 API
+│   │   │   └── SnapshotHTTPServer.swift       # 127.0.0.1:53128 server (NWListener)
+│   │   ├── ViewModels/MonitorStore.swift      # @Observable 全局状态，本地统计 30 分钟 timer，配额按需
 │   │   ├── Views/                             # Dashboard / Activity / Models / Projects / Usage / Settings
 │   │   └── Utilities/                         # Constants / TokenFormatter / LaunchAtLogin
+│   ├── ClaudeCodeMonitorWidget/     # Widget Extension target（沙盒）
+│   │   ├── ClaudeCodeMonitorWidget.swift      # @main, 三档 family, 双环视觉
+│   │   ├── SnapshotLoader.swift               # 同步 URLSession GET 127.0.0.1:53128
+│   │   └── ClaudeCodeMonitorWidget.entitlements  # sandbox + network.client
+│   └── Shared/                      # 两个 target 共享代码
+│       └── WidgetSnapshot.swift               # Codable 模型 + loopback 常量
 └── assets/AppIcon.icns
 ```
 
 ### 技术栈
 
-- **UI**: SwiftUI + MenuBarExtra (`.window` 风格)
+- **UI**: SwiftUI + MenuBarExtra (`.window` 风格) + WidgetKit
 - **图表**: Swift Charts (BarMark, LineMark, SectorMark)
+- **App ↔ Widget IPC**: 本地 HTTP loopback (Network.framework: NWListener + URLSession)
 - **状态管理**: @Observable (Observation 框架)
 - **认证**: OAuth Token 来自 `~/.claude/.credentials.json` 或 Keychain（via `security` CLI）
 - **开机启动**: SMAppService
@@ -344,6 +387,7 @@ ClaudeCodeMonitor/
 - [x] 实时 API 配额展示
 - [x] 开机自启动
 - [x] 自定义用量阈值
+- [x] 桌面 widget（Small / Medium / Large）**— v1.3.0**
 - [ ] 接近限额时推送通知
 - [ ] 导出使用报告 (CSV/JSON)
 - [ ] 历史配额追踪

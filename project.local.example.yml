@@ -12,6 +12,9 @@
 #   security find-certificate -c "Apple Development: <Your Name> (XXXXXXXXXX)" -p \
 #     | openssl x509 -text -noout | grep OU=
 # OU= 后面就是 Team ID
+#
+# Widget Extension 必须有合法的 TeamIdentifier 才能被 chronod 加载，
+# 自签证书（ClaudeCodeMonitor Signing 之类）不行。
 
 settings:
   base:
