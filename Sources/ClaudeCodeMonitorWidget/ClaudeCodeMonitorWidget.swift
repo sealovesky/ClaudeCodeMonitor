@@ -266,6 +266,21 @@ struct EmptyState: View {
     }
 }
 
+/// App 在跑但还没取到过配额（配额只在打开菜单栏面板时才取）
+struct NoUsageState: View {
+    var body: some View {
+        VStack(spacing: 6) {
+            Image(systemName: "menubar.arrow.up.rectangle")
+                .font(.title2).foregroundColor(.white.opacity(0.3))
+            Text("Open the menu bar to load quota")
+                .font(.system(size: 10, weight: .semibold, design: .rounded))
+                .foregroundColor(.white.opacity(0.5))
+                .multilineTextAlignment(.center)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+}
+
 // MARK: - Small
 
 struct SmallWidgetView: View {
@@ -294,6 +309,8 @@ struct SmallWidgetView: View {
                     legendDot(color: sevenDaySolid, label: "7d", value: Int(usage.sevenDayPct))
                 }
             }
+        } else if snapshot != nil {
+            NoUsageState()
         } else {
             EmptyState()
         }
@@ -333,6 +350,8 @@ struct MediumWidgetView: View {
                         Spacer()
                         quotaList(usage: u)
                             .frame(width: 175, alignment: .leading)
+                    } else {
+                        NoUsageState()
                     }
                 }
                 .frame(maxHeight: .infinity)
@@ -447,6 +466,8 @@ struct LargeWidgetView: View {
                 WidgetHeader(snapshot: snap)
                 if let u = snap.usage {
                     topSection(usage: u)
+                } else {
+                    NoUsageState().frame(height: 96)
                 }
                 Spacer(minLength: 0)
                 if let a = snap.activity, !a.last7Days.isEmpty {
