@@ -7,16 +7,17 @@ struct UsageLimitInfo: Sendable {
 
     var percentUsed: Int { Int(utilization) }
 
+    var resetsAtDate: Date? {
+        let f1 = ISO8601DateFormatter()
+        f1.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        if let d = f1.date(from: resetsAt) { return d }
+        let f2 = ISO8601DateFormatter()
+        f2.formatOptions = [.withInternetDateTime]
+        return f2.date(from: resetsAt)
+    }
+
     var resetsAtFormatted: String {
-        let formatter = ISO8601DateFormatter()
-        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        guard let date = formatter.date(from: resetsAt) else {
-            // 尝试不带微秒的格式
-            let f2 = ISO8601DateFormatter()
-            f2.formatOptions = [.withInternetDateTime]
-            guard let date2 = f2.date(from: resetsAt) else { return resetsAt }
-            return formatResetDate(date2)
-        }
+        guard let date = resetsAtDate else { return resetsAt }
         return formatResetDate(date)
     }
 

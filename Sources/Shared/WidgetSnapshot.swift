@@ -53,3 +53,22 @@ enum UsageThreshold {
     static let warning: Double = 80
     static let danger: Double = 95
 }
+
+// MARK: - Pace（按天解锁的配额上限）
+
+/// 配额窗口按天切成 N 等份，到窗口内第 D 天为止累计可用 D/N。
+/// 天边界取重置时刻本身而非午夜：每格严格 24h，窗口头尾不留零头。
+enum UsagePace {
+    static let weekDays = 7
+    private static let day: TimeInterval = 24 * 3600
+
+    /// 返回 0..100 的上限；最后一天返回 nil —— 那天剩余额度全部可用，上限没有意义
+    static func dailyAllowance(resetsAt: Date?, days: Int = weekDays, now: Date = Date()) -> Double? {
+        guard let resetsAt, days > 1 else { return nil }
+        let elapsed = Double(days) * day - resetsAt.timeIntervalSince(now)
+        let dayIndex = min(max(Int(floor(elapsed / day)) + 1, 1), days)
+        guard dayIndex < days else { return nil }
+        return Double(dayIndex) / Double(days) * 100
+    }
+}
+

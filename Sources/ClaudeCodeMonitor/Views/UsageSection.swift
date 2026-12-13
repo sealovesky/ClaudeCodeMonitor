@@ -55,7 +55,8 @@ struct UsageSection: View {
                             title: "Weekly",
                             percent: week.percentUsed,
                             resets: week.resetsAtFormatted,
-                            color: barColor(week.percentUsed)
+                            color: barColor(week.percentUsed),
+                            pace: UsagePace.dailyAllowance(resetsAt: week.resetsAtDate)
                         )
                     }
                     if let model = usage.weekModel {
@@ -87,6 +88,9 @@ struct UsageBar: View {
     let percent: Int
     let resets: String
     let color: Color
+    var pace: Double? = nil
+
+    private var fillRatio: CGFloat { min(CGFloat(percent) / 100.0, 1.0) }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 3) {
@@ -101,12 +105,18 @@ struct UsageBar: View {
 
             GeometryReader { geometry in
                 ZStack(alignment: .leading) {
-                    RoundedRectangle(cornerRadius: 3)
+                    Rectangle()
                         .fill(Color.gray.opacity(0.2))
-                    RoundedRectangle(cornerRadius: 3)
+                    if let pace {
+                        Rectangle()
+                            .fill(color.opacity(0.3))
+                            .frame(width: geometry.size.width * CGFloat(pace) / 100.0)
+                    }
+                    Rectangle()
                         .fill(color.gradient)
-                        .frame(width: geometry.size.width * min(CGFloat(percent) / 100.0, 1.0))
+                        .frame(width: geometry.size.width * fillRatio)
                 }
+                .clipShape(RoundedRectangle(cornerRadius: 3))
             }
             .frame(height: 6)
 
