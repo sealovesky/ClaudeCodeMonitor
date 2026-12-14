@@ -14,6 +14,8 @@ final class MonitorStore {
     var usageData: UsageData?
     var usageLoading: Bool = false
     var usageRateLimited: Bool = false
+    /// 取配额失败的原因；有值时界面明示，不拿旧快照冒充正常数据
+    var usageError: String?
     var statsLoading: Bool = false
 
     // MARK: - Usage throttle
@@ -110,15 +112,14 @@ final class MonitorStore {
                 self.usageUpdatedAt = Date()
                 self.usageRateLimited = false
                 self.usageBackoffUntil = nil
+                self.usageError = nil
             case .rateLimited(let retryAfter):
                 self.usageRateLimited = true
                 self.usageBackoffUntil = Date().addingTimeInterval(max(retryAfter ?? 0, 15 * 60))
                 // 保留旧数据不清空
             case .failure:
-                if self.usageData == nil {
-                    self.usageRateLimited = false
-                }
-                // 有旧数据则保留，无旧数据则保持 nil
+                self.usageRateLimited = false
+                self.usageError = UsageAPI.lastError ?? "取配额失败"
             }
             self.usageLoading = false
             self.publishToWidget()

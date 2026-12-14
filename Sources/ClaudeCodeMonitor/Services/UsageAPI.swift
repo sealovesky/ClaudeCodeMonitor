@@ -50,23 +50,14 @@ enum UsageFetchResult: Sendable {
 }
 
 enum UsageAPI {
+    /// 最近一次取凭据/请求失败的原因，供界面显示，避免静默回落到旧快照
+    nonisolated(unsafe) private(set) static var lastError: String?
+
     private static let apiURL = "https://api.anthropic.com/api/oauth/usage"
     private static let log = Logger(subsystem: "com.sealovesky.ClaudeCodeMonitor", category: "UsageAPI")
 
     static func fetch() async -> UsageFetchResult {
-        // 第一次尝试（用缓存的 token）
-        let result = await doFetch()
-        if case .success = result { return result }
-        if case .rateLimited = result {
-            // 429 也清缓存：限流期间 token 可能过期，若不清，服务端对反复出现的
-            // 无效 token 持续回 429，会卡死在「过期 token → 429 → 不换 token」循环
-            invalidateTokenCache()
-            return result
-        }
-
-        // 其他失败，可能 token 过期，清除缓存重试一次（会重新读 Keychain）
-        invalidateTokenCache()
-        return await doFetch()
+        await doFetch()
     }
 
     private static func doFetch() async -> UsageFetchResult {
@@ -87,6 +78,7 @@ enum UsageAPI {
               let httpResponse = response as? HTTPURLResponse
         else {
             log.warning("request failed (transport), token source: \(source, privacy: .public)")
+            lastError = "网络请求失败"
             return .failure
         }
 
@@ -98,10 +90,16 @@ enum UsageAPI {
             log.warning("rate limited, Retry-After: \(retryAfter.map { "\($0)s" } ?? "none", privacy: .public)")
             return .rateLimited(retryAfter: retryAfter)
         }
-        guard httpResponse.statusCode == 200 else { return .failure }
+        guard httpResponse.statusCode == 200 else {
+            lastError = "API 返回 \(httpResponse.statusCode)（凭据来源：\(source)）"
+            return .failure
+        }
 
         guard let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
-        else { return .failure }
+        else {
+            lastError = "响应解析失败"
+            return .failure
+        }
 
         let (weekModel, weekModelName) = parseModelScopedLimit(json)
         return .success(UsageData(
@@ -139,15 +137,6 @@ enum UsageAPI {
 
     // MARK: - Keychain
 
-    private static let cachedTokenKey = "cachedOAuthToken"
-    private static let cachedTokenExpiryKey = "cachedOAuthTokenExpiry"
-
-    /// 清除缓存的 token（API 调用失败时调用，下次会重新从 Keychain 读取）
-    static func invalidateTokenCache() {
-        UserDefaults.standard.removeObject(forKey: cachedTokenKey)
-        UserDefaults.standard.removeObject(forKey: cachedTokenExpiryKey)
-    }
-
     /// expiresAt 为毫秒时间戳；留 60 秒余量，即将过期的 token 视为不可用
     private static func isUsable(expiresAtMillis: Double?) -> Bool {
         guard let ms = expiresAtMillis else { return true }  // 无过期信息则乐观使用
@@ -155,6 +144,13 @@ enum UsageAPI {
     }
 
     private static func readAccessToken() -> (token: String, source: String)? {
+        lastError = nil
+        if let found = findAccessToken() { return found }
+        if lastError == nil { lastError = "未找到可用凭据（环境变量/文件/Keychain 均无）" }
+        return nil
+    }
+
+    private static func findAccessToken() -> (token: String, source: String)? {
         // 1. 环境变量
         if let envToken = ProcessInfo.processInfo.environment["CLAUDE_CODE_OAUTH_TOKEN"] {
             return (envToken, "env")
@@ -165,20 +161,12 @@ enum UsageAPI {
             return (cred.token, "file")
         }
 
-        // 3. 缓存（之前从 Keychain 读取后缓存的 token，过期即弃用）
-        if let cached = UserDefaults.standard.string(forKey: cachedTokenKey) {
-            let expiry = UserDefaults.standard.object(forKey: cachedTokenExpiryKey) as? Double
-            if isUsable(expiresAtMillis: expiry) {
-                return (cached, "cache")
-            }
-            invalidateTokenCache()
-        }
-
-        // 4. security CLI 读 Keychain（仅首次或缓存失效时触发，成功后缓存 token + 过期时间）
-        if let cred = readFromKeychain(), isUsable(expiresAtMillis: cred.expiresAt) {
-            UserDefaults.standard.set(cred.token, forKey: cachedTokenKey)
-            if let exp = cred.expiresAt {
-                UserDefaults.standard.set(exp, forKey: cachedTokenExpiryKey)
+        // 3. Keychain 每次直读，不做缓存：缓存只认过期不认账号，
+        //    换号后旧 token 未到期前会一直命中，静默显示上一个账号的配额
+        if let cred = readFromKeychain() {
+            guard isUsable(expiresAtMillis: cred.expiresAt) else {
+                lastError = "Keychain 中的 token 已过期"
+                return nil
             }
             return (cred.token, "keychain")
         }
@@ -198,23 +186,35 @@ enum UsageAPI {
         ]
 
         let pipe = Pipe()
+        let errPipe = Pipe()
         process.standardOutput = pipe
-        process.standardError = Pipe()
+        process.standardError = errPipe
 
         do {
             try process.run()
-            process.waitUntilExit()
         } catch {
+            lastError = "security 无法启动: \(error.localizedDescription)"
+            return nil
+        }
+        let outputData = pipe.fileHandleForReading.readDataToEndOfFile()
+        let errData = errPipe.fileHandleForReading.readDataToEndOfFile()
+        process.waitUntilExit()
+
+        guard process.terminationStatus == 0 else {
+            let detail = String(data: errData, encoding: .utf8)?
+                .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            lastError = "security 退出码 \(process.terminationStatus)\(detail.isEmpty ? "" : ": \(detail)")"
+            log.error("keychain read failed: \(lastError ?? "", privacy: .public)")
             return nil
         }
 
-        guard process.terminationStatus == 0 else { return nil }
-
-        let outputData = pipe.fileHandleForReading.readDataToEndOfFile()
         guard let jsonString = String(data: outputData, encoding: .utf8)?
             .trimmingCharacters(in: .whitespacesAndNewlines),
               !jsonString.isEmpty
-        else { return nil }
+        else {
+            lastError = "security 返回空内容"
+            return nil
+        }
 
         // security -w 直接返回明文 JSON
         return extractToken(from: Data(jsonString.utf8))

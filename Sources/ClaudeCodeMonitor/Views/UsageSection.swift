@@ -5,6 +5,7 @@ struct UsageSection: View {
     let loading: Bool
     let rateLimited: Bool
     let updatedAt: Date?
+    var errorMessage: String? = nil
     let onRefresh: () -> Void
 
     var body: some View {
@@ -17,6 +18,12 @@ struct UsageSection: View {
                     Text("Rate limited, try again later")
                         .font(.system(size: 9))
                         .foregroundStyle(.orange)
+                } else if let errorMessage {
+                    Text(errorMessage)
+                        .font(.system(size: 9))
+                        .foregroundStyle(.red)
+                        .lineLimit(1)
+                        .help(errorMessage)
                 } else if let updatedAt {
                     Text("Updated \(updatedAt.formatted(date: .omitted, time: .shortened))")
                         .font(.system(size: 9))
