@@ -22,6 +22,10 @@ struct UsageLimitInfo: Sendable {
     }
 
     private func formatResetDate(_ date: Date) -> String {
+        // API 每次请求重算 resets_at，在整点前后抖动（19:59:59.8 / 20:00:00.3），
+        // 截断到分钟会一会儿 3:59 一会儿 4:00，先四舍五入到整分
+        let t = date.timeIntervalSinceReferenceDate
+        let date = Date(timeIntervalSinceReferenceDate: (t / 60).rounded() * 60)
         let df = DateFormatter()
         df.locale = Locale(identifier: "en_US")
         let calendar = Calendar.current
